@@ -1,0 +1,25 @@
+# Raw UCI sensor files: about 650 MB, download them from UCI (see README)
+condition+monitoring+of+hydraulic+systems/PS*.txt
+condition+monitoring+of+hydraulic+systems/EPS1.txt
+condition+monitoring+of+hydraulic+systems/FS*.txt
+condition+monitoring+of+hydraulic+systems/TS*.txt
+condition+monitoring+of+hydraulic+systems/VS1.txt
+condition+monitoring+of+hydraulic+systems/CE.txt
+condition+monitoring+of+hydraulic+systems/CP.txt
+condition+monitoring+of+hydraulic+systems/SE.txt
+
+# Runtime logs
+notifications.jsonl
+**/notifications.jsonl
+agent_eval_notifications.jsonl
+**/agent_eval_notifications.jsonl
+
+# Secrets: never commit API keys
+.env
+*.env
+
+# Python and macOS clutter
+__pycache__/
+*.pyc
+.DS_Store
+.ipynb_checkpoints/

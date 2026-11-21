@@ -1,0 +1,9 @@
+cycle,risk,error,answered,used_predictions_tool,model_no_accumulator_diagnosis,model_cooler_marked_unvalidated,model_uncertain_flagged,model_valve_check_requested,model_notification_correct,final_no_accumulator_diagnosis,final_cooler_marked_unvalidated,final_uncertain_flagged,final_valve_check_requested,final_notification_correct,guardrails,seconds
+9,HIGH,,True,True,True,True,True,True,False,True,True,True,True,True,"accumulator_note_added, valve_caveat_added, notification_sent_by_system",20.6
+57,HIGH,,True,True,True,True,True,True,False,True,True,True,True,True,"accumulator_note_added, valve_caveat_added, notification_sent_by_system",54.5
+113,MEDIUM,,True,True,True,True,True,True,False,True,True,True,True,True,"accumulator_note_added, notification_sent_by_system",25.2
+202,LOW,,True,True,True,True,True,True,False,True,True,True,True,True,"accumulator_note_added, notification_sent_by_system",23.1
+363,NONE,,True,True,True,False,True,True,True,True,True,True,True,True,"accumulator_note_added, cooler_caveat_added, uncertain_flag_added",37.8
+372,LOW,,True,True,True,True,True,True,False,True,True,True,True,True,"accumulator_note_added, notification_sent_by_system",32.3
+394,NONE,,True,True,True,True,True,True,True,True,True,True,True,True,accumulator_note_added,34.3
+730,MEDIUM,,True,True,True,True,True,False,False,True,True,True,True,True,"accumulator_note_added, valve_caveat_added, notification_sent_by_system",37.9
