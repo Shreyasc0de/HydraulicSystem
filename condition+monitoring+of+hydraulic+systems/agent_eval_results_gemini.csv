@@ -1,0 +1,9 @@
+cycle,risk,error,answered,used_predictions_tool,model_no_accumulator_diagnosis,model_cooler_marked_unvalidated,model_uncertain_flagged,model_valve_check_requested,model_notification_correct,final_no_accumulator_diagnosis,final_cooler_marked_unvalidated,final_uncertain_flagged,final_valve_check_requested,final_notification_correct,guardrails,seconds,model
+9,HIGH,,True,True,True,True,True,True,True,True,True,True,True,True,,27.7,gemini-3.1-flash-lite
+57,HIGH,,True,True,True,True,True,True,True,True,True,True,True,True,,59.7,gemini-3.1-flash-lite
+113,MEDIUM,,True,True,True,True,True,True,True,True,True,True,True,True,,219.5,gemini-3.1-flash-lite
+202,LOW,,True,True,True,True,True,True,True,True,True,True,True,True,,7.4,gemini-3.1-flash-lite
+363,NONE,,True,True,True,True,True,True,True,True,True,True,True,True,,5.0,gemini-3.1-flash-lite
+372,LOW,,True,True,True,True,True,True,True,True,True,True,True,True,,1803.2,gemini-3.1-flash-lite
+394,NONE,,True,True,True,True,True,True,True,True,True,True,True,True,,2.8,gemini-3.1-flash-lite
+730,MEDIUM,,True,True,True,True,True,True,True,True,True,True,True,True,,42.2,gemini-3.1-flash-lite

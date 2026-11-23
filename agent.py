@@ -170,11 +170,11 @@ def _candidates():
 def _build(backend, name, tools):
     if backend == "gemini":
         base = ChatGoogleGenerativeAI(model=name, google_api_key=os.environ["GEMINI_API_KEY"],
-                                      temperature=0, max_retries=1)
+                                      temperature=0, max_retries=1, timeout=60)
     else:
         if ChatOllama is None:
             raise RuntimeError("langchain-ollama is not installed. Run: pip3 install langchain-ollama")
-        base = ChatOllama(model=name, temperature=0)
+        base = ChatOllama(model=name, temperature=0, client_kwargs={"timeout": 180})
     return base.bind_tools(tools)
 
 
@@ -201,9 +201,12 @@ def _invoke(messages, notify=False):
         except Exception as err:
             print(f"  [{backend} model {name} failed: {str(err)[:150]}]")
             last_error = err
-            if backend == "gemini" and not _is_skippable(err):
+            busy = any(k in str(err).lower() for k in ["503", "unavailable", "overloaded", "high demand",
+                                                         "timeout", "timed out", "deadline"])
+            if backend == "gemini" and not busy and not _is_skippable(err):
                 raise
-            _dead.add(cand)
+            if not busy:              # busy is temporary: skip it for this call, retry it next time
+                _dead.add(cand)
             if cand == _current:
                 _current = None
     hint = ("If Gemini says 429, the free quota is used up (it resets daily). "

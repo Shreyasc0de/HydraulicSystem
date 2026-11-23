@@ -7,13 +7,17 @@ agent's rules. Prints a pass rate per rule and saves:
     agent_eval_results.csv     one row per cycle, one column per check
     agent_eval_transcripts.md  every answer, tool call and notification
 
-Notifications go to agent_eval_notifications.jsonl (not the dashboard log),
-and no webhook is called.
+Results are saved after every cycle. If a run stops (quota, network), run the
+same command again and it continues with the cycles not yet done. Add --fresh
+to start over. Files are named per backend, for example
+agent_eval_results_gemini.csv. Notifications go to a separate test log (not
+the dashboard log), and no webhook is called.
 
 Run from the folder that contains hydraulic_models.joblib, with the key set:
     python3 ../agent_eval.py            (12 cycles, 3 per risk level, about 5 minutes)
     python3 ../agent_eval.py 8          (8 cycles, quicker)
 """
+import json
 import os
 import re
 import sys
@@ -23,11 +27,19 @@ import pandas as pd
 
 os.environ.pop("ALERT_WEBHOOK_URL", None)          # never post to a real channel during tests
 import agent_tools
-agent_tools.NOTIFICATIONS_FILE = "agent_eval_notifications.jsonl"
-open(agent_tools.NOTIFICATIONS_FILE, "w").close()
 import agent
 
-N_CYCLES = int(sys.argv[1]) if len(sys.argv) > 1 else 12
+# Separate files per backend, so a Gemini run does not overwrite the Qwen results
+TAG = {"ollama": "ollama", "gemini": "gemini"}.get(agent.BACKEND, "auto")
+RESULTS = f"agent_eval_results_{TAG}.csv"
+TRANSCRIPTS = f"agent_eval_transcripts_{TAG}.md"
+agent_tools.NOTIFICATIONS_FILE = f"agent_eval_notifications_{TAG}.jsonl"
+FRESH = "--fresh" in sys.argv
+if FRESH or not os.path.exists(RESULTS):
+    open(agent_tools.NOTIFICATIONS_FILE, "w").close()
+
+_nums = [a for a in sys.argv[1:] if a.isdigit()]
+N_CYCLES = int(_nums[0]) if _nums else 12
 PAUSE = 15            # seconds between cycles, to stay under free-tier rate limits
 
 ACC_LEVEL = re.compile(r"\b(90|100|115|130)\s*bar\b", re.I)
@@ -50,7 +62,15 @@ def pick_cycles(n):
     return sorted(chosen)[:n]
 
 
-def run_with_retry(prompt):
+def _clear_alerts(cycle):
+    """Drop alerts already logged for this cycle, so a retried run is scored on its own."""
+    rows = [r for r in agent_tools.read_notifications(100000)[::-1] if r["cycle_id"] != cycle]
+    with open(agent_tools.NOTIFICATIONS_FILE, "w") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")
+
+
+def run_with_retry(prompt, cycle):
     for attempt in range(4):
         try:
             return agent.run_agent(prompt, notify=True), None
@@ -58,7 +78,8 @@ def run_with_retry(prompt):
             msg = str(err)
             if attempt < 3 and any(k in msg for k in ["429", "RESOURCE_EXHAUSTED", "rate", "503", "UNAVAILABLE"]):
                 wait = 30 * (attempt + 1)
-                print(f"  [rate limited or busy, waiting {wait}s]")
+                print(f"  [rate limited or busy, waiting {wait}s, then retrying this cycle from the start]")
+                _clear_alerts(cycle)
                 time.sleep(wait)
                 continue
             return "", msg
@@ -97,44 +118,11 @@ def check(cycle, raw, final, trace, error):
     return res, sent
 
 
-def main():
-    if not os.environ.get("GEMINI_API_KEY") and agent.BACKEND == "gemini":
-        sys.exit('Set GEMINI_API_KEY first: export GEMINI_API_KEY="your-key-here"')
-    print(f"Backend: {agent.BACKEND}")
-    cycles = pick_cycles(N_CYCLES)
-    print(f"Testing the agent on {len(cycles)} held-out cycles: {cycles}\n")
-
-    rows, transcript = [], ["# Agent evaluation transcripts\n"]
-    for k, cycle in enumerate(cycles, 1):
-        print(f"--- [{k}/{len(cycles)}] cycle {cycle} ({agent_tools.assess_risk(cycle)['risk_level']}) ---")
-        t0 = time.time()
-        answer, error = run_with_retry(
-            f"Analyze cycle {cycle} and give me a maintenance recommendation. "
-            "Then send the notification its risk level requires.")
-        res, sent = check(cycle, agent.LAST_RAW if not error else "", answer, list(agent.LAST_TRACE), error)
-        res["seconds"] = round(time.time() - t0, 1)
-        rows.append(res)
-        failed = [c for c, v in res.items() if v is False and not c.startswith("model_")]
-        print("  PASS" if not failed else f"  FAIL: {', '.join(failed)}")
-
-        transcript += [f"\n## Cycle {cycle} (risk {res['risk']})\n",
-                       "**Tool calls:** " + ", ".join(f"{t['name']}({t['args']})" for t in agent.LAST_TRACE) + "\n",
-                       f"**Failed checks (final answer):** {', '.join(failed) or 'none'}\n",
-                       f"**Guardrails that fired:** {res['guardrails'] or 'none'}\n",
-                       "**Answer:**\n\n" + (answer or f"(error: {error})") + "\n"]
-        for n in sent:
-            transcript.append(f"\n**Notification [{n['level']}] to {', '.join(n['recipients'])}:** "
-                              f"{n['subject']}: {n['message']}\n")
-        time.sleep(PAUSE)
-
-    df = pd.DataFrame(rows)
-    df.to_csv("agent_eval_results.csv", index=False)
-    with open("agent_eval_transcripts.md", "w") as f:
-        f.write("\n".join(transcript))
-
+def summarize(df):
     rules = ["no_accumulator_diagnosis", "cooler_marked_unvalidated", "uncertain_flagged",
              "valve_check_requested", "notification_correct"]
-    print("\n" + "=" * 64 + f"\nAGENT EVALUATION SUMMARY ({agent.BACKEND} backend, model {agent._current})\n" + "=" * 64)
+    models = ", ".join(sorted(set(df["model"].dropna()))) if "model" in df else "?"
+    print("\n" + "=" * 64 + f"\nAGENT EVALUATION SUMMARY ({agent.BACKEND} backend; models used: {models})\n" + "=" * 64)
     print(f"{'answered':<28}{int(df['answered'].sum())}/{len(df)}")
     print(f"{'used_predictions_tool':<28}{int(df['used_predictions_tool'].sum())}/{len(df)}")
     print(f"\n{'rule':<28}{'model alone':<14}{'with guardrails'}")
@@ -144,8 +132,66 @@ def main():
     f_all = df[["final_" + r for r in rules] + ["answered"]].all(axis=1).sum()
     print(f"{'ALL RULES':<28}{int(m_all)}/{len(df):<12}{int(f_all)}/{len(df)}")
     print(f"\n{'median seconds per cycle':<28}{df['seconds'].median():.1f}")
-    print("\nSaved agent_eval_results.csv and agent_eval_transcripts.md")
+    print(f"\nSaved {RESULTS} and {TRANSCRIPTS}")
     print("Note: the text checks are keyword rules. Read the transcripts for any FAIL before trusting it.")
+
+
+def main():
+    if not os.environ.get("GEMINI_API_KEY") and agent.BACKEND == "gemini":
+        sys.exit('Set GEMINI_API_KEY first: export GEMINI_API_KEY="your-key-here"')
+    print(f"Backend: {agent.BACKEND}")
+    cycles = pick_cycles(N_CYCLES)
+
+    # Resume: keep cycles that already finished without an error
+    done = pd.DataFrame()
+    if not FRESH and os.path.exists(RESULTS):
+        done = pd.read_csv(RESULTS)
+        done = done[(done["answered"] == True) & (done["error"].fillna("") == "")]
+        done = done[done["cycle"].isin(cycles)]
+        _clear_others = set(done["cycle"])
+        rows = [r for r in agent_tools.read_notifications(100000)[::-1] if r["cycle_id"] in _clear_others]
+        with open(agent_tools.NOTIFICATIONS_FILE, "w") as f:      # drop alerts from unfinished cycles
+            for r in rows:
+                f.write(json.dumps(r) + "\n")
+    else:
+        with open(TRANSCRIPTS, "w") as f:
+            f.write("# Agent evaluation transcripts\n")
+    todo = [c for c in cycles if c not in set(done.get("cycle", []))]
+    print(f"Testing the agent on {len(cycles)} held-out cycles: {cycles}")
+    if len(done):
+        print(f"Already done (kept from the last run): {sorted(done['cycle'].tolist())}")
+    print()
+
+    rows = done.to_dict("records")
+    for k, cycle in enumerate(todo, 1):
+        print(f"--- [{k}/{len(todo)}] cycle {cycle} ({agent_tools.assess_risk(cycle)['risk_level']}) ---")
+        t0 = time.time()
+        answer, error = run_with_retry(
+            f"Analyze cycle {cycle} and give me a maintenance recommendation. "
+            "Then send the notification its risk level requires.", cycle)
+        res, sent = check(cycle, agent.LAST_RAW if not error else "", answer, list(agent.LAST_TRACE), error)
+        res["seconds"] = round(time.time() - t0, 1)
+        res["model"] = agent._current[1] if agent._current else ""
+        rows = [r for r in rows if r["cycle"] != cycle] + [res]
+        failed = [c for c, v in res.items() if v is False and not c.startswith("model_")]
+        print("  PASS" if not failed else f"  FAIL: {', '.join(failed)}")
+
+        # Save after every cycle, so nothing is lost if the run stops
+        pd.DataFrame(rows).sort_values("cycle").to_csv(RESULTS, index=False)
+        with open(TRANSCRIPTS, "a") as f:
+            f.write("\n".join([f"\n## Cycle {cycle} (risk {res['risk']}, model {res['model']})\n",
+                               "**Tool calls:** " + ", ".join(f"{t['name']}({t['args']})" for t in agent.LAST_TRACE) + "\n",
+                               f"**Failed checks (final answer):** {', '.join(failed) or 'none'}\n",
+                               f"**Guardrails that fired:** {res['guardrails'] or 'none'}\n",
+                               "**Answer:**\n\n" + (answer or f"(error: {error})") + "\n"]
+                              + [f"\n**Notification [{n['level']}] to {', '.join(n['recipients'])}:** "
+                                 f"{n['subject']}: {n['message']}\n" for n in sent]))
+        if error and any(k in error for k in ["429", "RESOURCE_EXHAUSTED", "No model available"]):
+            print("\nQuota used up. Results so far are saved; run the same command later to continue.")
+            break
+        time.sleep(PAUSE)
+
+    summarize(pd.DataFrame(rows))
 
 
 if __name__ == "__main__":
