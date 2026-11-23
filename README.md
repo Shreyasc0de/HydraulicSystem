@@ -30,7 +30,20 @@ Accumulator and cooler fail because of how the experiment was run: each accumula
 - Alerts at three levels (HIGH, MEDIUM, LOW). Code sets the level and recipients; the agent writes the message. Repeat alerts are suppressed for 15 cycles.
 - Guardrails check every answer in code: they add missing caveats, remove accumulator values, and send the alert if the model only claimed to send it.
 
-Agent test on 8 held-out cycles with the local Qwen model: all rules followed on 1 of 8 cycles by the model alone, and 8 of 8 with guardrails (see `agent_eval_results.csv` and `agent_eval_transcripts.md`).
+### Agent evaluation
+
+`agent_eval.py` runs the agent on 8 held-out cycles (two at each risk level) and checks every answer against its rules, once for the model on its own and once after the guardrails.
+
+| Rule | Gemini alone | Qwen 2.5 7B alone | Qwen with guardrails |
+|---|---|---|---|
+| No accumulator diagnosis | 8/8 | 8/8 | 8/8 |
+| Cooler called unvalidated | 8/8 | 7/8 | 8/8 |
+| Uncertain predictions flagged | 8/8 | 8/8 | 8/8 |
+| Physical check requested for valve | 8/8 | 7/8 | 8/8 |
+| Alert sent correctly | 8/8 | 2/8 | 8/8 |
+| **All rules** | **8/8** | **1/8** | **8/8** |
+
+Gemini (3.1 Flash Lite, with 3.5 Flash on part of one cycle) followed every rule without help, and the guardrails never fired. The local Qwen model never sent an alert itself on the 6 risky cycles; it only wrote that it had, and the guardrails sent them. Full transcripts: `agent_eval_transcripts_gemini.md` and `agent_eval_transcripts.md` (Qwen).
 
 ## Files
 
