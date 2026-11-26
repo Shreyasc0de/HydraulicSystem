@@ -26,7 +26,7 @@ import os
 import re
 import sys
 
-from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_google_genai import ChatGoogleGenerativeAI
 
@@ -36,6 +36,7 @@ except ImportError:
     ChatOllama = None
 
 import agent_tools
+import experiments_runner
 
 # Tried in order; the first one this API key can use is kept.
 # Tried in order. Each model has its own free-tier quota, so if one is used up
@@ -70,7 +71,9 @@ When asked about a cycle:
      physically plausible but could not be tested on an independent run.
    - accumulator pressure: never give a diagnosis. Say no reliable model exists and
      that the pre-charge pressure must be checked manually.
-5. Write a short, clear maintenance recommendation: which component needs attention
+5. Start the recommendation with one line "Maintenance required: YES" or "NO", taken
+   from maintenance_required in get_risk_assessment (YES for HIGH or MEDIUM risk).
+   Then write a short, clear maintenance recommendation: which component needs attention
    first and why, naming the sensors involved. If everything looks healthy, say so
    plainly instead of inventing a problem.
 
@@ -78,11 +81,29 @@ Notifications (only when you are asked to notify):
 - Call get_risk_assessment for the cycle. If the level is HIGH, MEDIUM or LOW, call
   send_notification once, with a subject under 10 words and a 2 to 4 sentence message
   written for the listed recipients: the component, what is wrong, how far to trust it,
-  and the recommended action. If the level is NONE, do not send anything.
+  the recommended action, and the estimated downtime cost from cost_estimate (say it is an
+  estimate). If the level is NONE, do not send anything.
 - After sending, say in one line who was notified and at what level.
+
+Questions in the chat:
+- Answer the question asked, using your tools; do not write a full report unless asked.
+- "Why" questions about a cycle: call explain_cycle and name the sensors in plain words,
+  for example "the PS2 pressure trend is lower than in healthy cycles".
+- Big-picture questions (what to fix first, how many alerts, cost at risk): call
+  get_fleet_overview, plus the tools for the live cycle if one is given.
+- A message may say "cycle_id X (dashboard cycle Y)": use X in tool calls and call it
+  cycle Y in your answer. Tool results give dashboard_cycle where it matters.
+- "cycle_id X (new row K)" is uploaded or synthetic data the user added: use X in tool
+  calls and call it new row K. Synthetic rows are built from real training cycles plus noise.
+- Questions about other models, experiments or added .py files: call list_experiments, then
+  get_experiment_results for saved results, or run_experiment when asked to run one or when it
+  has not been run yet. Compare with our models using the numbers returned, and say plainly
+  if an experiment failed. Never describe results of an experiment you have not seen.
 
 Be concise and practical, like a technician's report, not an academic summary. Never
 present an uncertain or unvalidated prediction with the same certainty as a validated one.
+Never invent numbers: every sensor value, percentage or cost you state must come from a
+tool result. If you do not have a number, do not give one.
 """
 
 
@@ -117,8 +138,9 @@ def list_available_cycles(n: int = 10) -> list:
 
 @tool
 def get_risk_assessment(cycle_id: int) -> dict:
-    """Get the rule-based risk level (HIGH, MEDIUM, LOW or NONE) for one cycle, the
-    reasons, who should be notified and the recommended action."""
+    """Get the rule-based risk level (HIGH, MEDIUM, LOW or NONE) for one cycle, whether
+    maintenance is required (YES/NO, the pass/fail check), the reasons, who should be
+    notified and the recommended action."""
     return agent_tools.assess_risk(cycle_id)
 
 
@@ -131,7 +153,51 @@ def send_notification(cycle_id: int, subject: str, message: str) -> dict:
     return agent_tools.send_notification(cycle_id, subject, message)
 
 
-TOOLS = [get_fault_predictions, get_feature_importance, get_model_reliability,
+@tool
+def explain_cycle(cycle_id: int) -> dict:
+    """Explain why each model predicted what it did for one cycle: the sensors that pushed it
+    there, with this cycle's value next to a healthy cycle's value."""
+    return agent_tools.explain_cycle(cycle_id)
+
+
+@tool
+def get_fleet_overview() -> dict:
+    """Big picture across all held-out cycles: risk level counts, the most urgent cycles,
+    open work orders and their cost at risk, alerts sent and the false-alarm rate."""
+    return agent_tools.get_fleet_overview()
+
+
+@tool
+def list_new_rows() -> dict:
+    """What uploaded or synthetic data is loaded, and which cycle_ids it uses."""
+    return agent_tools.list_new_rows()
+
+
+@tool
+def list_experiments() -> list:
+    """List the experiment files in the experiments folder (extra models or analyses someone
+    added), with what each one does and when it last ran."""
+    return experiments_runner.list_experiments()
+
+
+@tool
+def run_experiment(name: str) -> dict:
+    """Run one experiment file by name (from list_experiments) and return its summary and
+    results table. Model experiments are tested leak-free and compared with our models."""
+    r = experiments_runner.run_experiment(name)
+    return {k: r.get(k) for k in ("title", "summary", "table", "error", "seconds")}
+
+
+@tool
+def get_experiment_results(name: str = "") -> dict:
+    """Saved results of one experiment, or of all of them when name is empty, without re-running.
+    Also returns our own models' leak-free accuracy for comparison."""
+    return experiments_runner.get_experiment_results(name)
+
+
+TOOLS = [get_fault_predictions, get_feature_importance, get_model_reliability, list_new_rows,
+         list_experiments, run_experiment, get_experiment_results,
+         explain_cycle, get_fleet_overview,
          get_risk_assessment, list_available_cycles]
 NOTIFY_TOOLS = TOOLS + [send_notification]
 TOOLS_BY_NAME = {t.name: t for t in NOTIFY_TOOLS}
@@ -218,6 +284,54 @@ def _invoke(messages, notify=False):
 LAST_TRACE = []   # tool calls made during the most recent run_agent call (used by agent_eval.py)
 LAST_RAW = ""     # the model's own answer before guardrails (used by agent_eval.py)
 LAST_GUARDS = []  # guardrails that fired on the most recent run
+LAST_TOOL_TEXT = []   # raw tool results of the most recent run (for number tracing)
+
+_NUM_WITH_UNIT = re.compile(r"(?<![\w.])(\d[\d,]*(?:\.\d+)?)\s*(bar|l/min|L/min|%|W\b|kW|°C|mm/s|h\b)")
+_ANY_NUM = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def _traced(value, tool_numbers):
+    """True if a number in the answer matches a number in the tool results (allowing
+    rounding, and fractions shown as percentages)."""
+    for t in tool_numbers:
+        for cand in (t, t * 100):
+            if abs(cand - value) <= max(0.6, 0.02 * abs(value)):
+                return True
+    return False
+
+
+def _untraced_numbers(text):
+    tool_numbers = [float(x) for x in _ANY_NUM.findall(" ".join(LAST_TOOL_TEXT))]
+    bad = []
+    for num, unit in _NUM_WITH_UNIT.findall(text):
+        v = float(num.replace(",", ""))
+        if not _traced(v, tool_numbers):
+            bad.append(f"{num} {unit}".replace(" %", "%"))
+    return sorted(set(bad))
+
+
+def _evidence(cycle_id):
+    """Plain-text sensor evidence straight from explain_cycle (no model involved)."""
+    e = agent_tools.explain_cycle(cycle_id, top_n=3)
+    lines = []
+    for fault, v in e.get("faults", {}).items():
+        if v["predicted"] in ("full efficiency", "optimal (100% opening)", "no leakage"):
+            continue
+        tag = "" if v["validated"] else ", unvalidated model"
+        parts = [f"{d['name']} ({d['value']:.4g} here vs {d['healthy_value']:.4g} in healthy cycles)"
+                 for d in v["drivers"] if d["effect"] > 0.001]
+        if parts:
+            lines.append(f"{fault.replace('_', ' ').capitalize()}, '{v['predicted']}' "
+                         f"({v['confidence']:.0%} confident{tag}): " + "; ".join(parts))
+    return lines
+
+
+def _clean_cycle_ids(text):
+    """Show only dashboard cycle numbers, never the internal 0-based ids."""
+    text = re.sub(r"[Cc]ycle_id\s+\d+\s*\(dashboard cycle (\d+)\)", r"cycle \1", text)
+    text = re.sub(r"[Cc]ycle_id\s+\d+\s*\((new row \d+)\)", r"\1", text)
+    text = re.sub(r"\((dashboard cycle \d+|new row \d+)\)", "", text)
+    return re.sub(r"[Cc]ycle_id\s+(\d+)", lambda m: agent_tools.cycle_label(int(m.group(1))), text)
 
 _UNVALIDATED = re.compile(r"unvalidated|not (been )?(independently )?validated|could not be validated|"
                           r"cannot be validated|not independently|no independent", re.I)
@@ -225,7 +339,7 @@ _CHECK = re.compile(r"physical|verify|confirm|check", re.I)
 _ACC_LEVEL = re.compile(r"\b(90|100|115|130)\s*bar\b", re.I)
 
 
-def _apply_guardrails(text, cycle_id, notify):
+def _apply_guardrails(text, cycle_id, notify, question=""):
     """Code-level checks that do not depend on the model behaving. They add any caveat the
     model left out, and send the notification if the model only claimed to send it."""
     notes = []
@@ -268,16 +382,42 @@ def _apply_guardrails(text, cycle_id, notify):
                      "Inspect manually rather than acting on them.")
         LAST_GUARDS.append("uncertain_flag_added")
 
+    # Pass/fail line: recommendations must open with the rule-based answer, never a guessed one
+    if notify or re.search(r"recommendation|need maintenance|maintenance required|pass or fail|pass/fail",
+                           question.lower()):
+        need = agent_tools.assess_risk(cycle_id)["maintenance_required"]
+        line = f"**Maintenance required: {need}**"
+        stated = re.search(r"maintenance required:?\**\s*(yes|no)", low)
+        if not stated or stated.group(1).upper() != need:
+            text = re.sub(r"\**maintenance required:?\**\s*(yes|no)\**\s*", "", text, flags=re.I).lstrip()
+            text = line + "\n\n" + text
+            low = text.lower()
+            LAST_GUARDS.append("maintenance_line_fixed" if stated else "maintenance_line_added")
+
     if notify:
         sent = any(t["name"] == "send_notification" for t in LAST_TRACE)
         risk = agent_tools.assess_risk(cycle_id)
         if not sent and risk["risk_level"] != "NONE":
             body = (text.strip() + ("\n\n" + " ".join(notes) if notes else ""))[:1500]
             result = agent_tools.send_notification(
-                cycle_id, f"{risk['risk_level'].title()} risk on hydraulic rig, cycle {cycle_id + 1}", body)
+                cycle_id, f"Maintenance required: {risk['maintenance_required']} "
+                f"({risk['risk_level'].title()} risk), cycle {cycle_id + 1}", body)
             notes.append(f"Notification sent at {result.get('level')} level to "
                          f"{', '.join(result.get('recipients', []))} (sent by the system).")
             LAST_GUARDS.append("notification_sent_by_system")
+
+    # Numbers the model stated that no tool returned (invented figures)
+    untraced = _untraced_numbers(text)
+    if untraced:
+        notes.append("These figures above do not come from the models and should be ignored: "
+                     + ", ".join(untraced) + ". The sensor evidence below is taken directly from the models.")
+        LAST_GUARDS.append("untraced_numbers_flagged")
+    # "Why" questions always get the real sensor evidence
+    if untraced or ("why" in question.lower() and not any(t["name"] == "explain_cycle" for t in LAST_TRACE)):
+        ev = _evidence(cycle_id)
+        if ev:
+            notes.append("Sensor evidence from the models: " + " | ".join(ev))
+            LAST_GUARDS.append("evidence_added")
 
     if notes:
         text = text.rstrip() + "\n\n**Safety notes (added automatically):**\n" + \
@@ -285,12 +425,24 @@ def _apply_guardrails(text, cycle_id, notify):
     return text
 
 
-def run_agent(user_message: str, notify: bool = False) -> str:
+def run_agent(user_message: str, notify: bool = False, history=None) -> str:
     """notify=True also gives the agent the send_notification tool."""
     global LAST_RAW
     LAST_TRACE.clear()
     LAST_GUARDS.clear()
-    messages = [SystemMessage(SYSTEM_PROMPT), HumanMessage(user_message)]
+    LAST_TOOL_TEXT.clear()
+    # Facts the agent may always quote: its rules, each model's validated accuracy,
+    # the fault level names (73% opening, 130 bar...) and the cost assumptions
+    LAST_TOOL_TEXT.extend([SYSTEM_PROMPT, json.dumps(agent_tools.RELIABILITY),
+                           json.dumps(agent_tools.FAULT_DESCRIPTIONS),
+                           json.dumps({"rate": agent_tools.DOWNTIME_COST_PER_HOUR,
+                                       "hours": agent_tools.UNPLANNED_HOURS,
+                                       "planned": agent_tools.PLANNED_HOURS,
+                                       "accumulator_levels_bar": [90, 100, 115, 130]})])
+    # history: earlier chat turns, [{"role": "user" | "assistant", "content": "..."}]
+    past = [HumanMessage(h["content"]) if h["role"] == "user" else AIMessage(h["content"])
+            for h in (history or [])[-10:]]
+    messages = [SystemMessage(SYSTEM_PROMPT), *past, HumanMessage(user_message)]
     reply = _invoke(messages, notify)
 
     # Keep answering tool calls until the model replies with plain text
@@ -305,18 +457,25 @@ def run_agent(user_message: str, notify: bool = False) -> str:
                 result = TOOLS_BY_NAME[call["name"]].invoke(call["args"])
             except Exception as err:
                 result = {"error": str(err)}
+            LAST_TOOL_TEXT.append(json.dumps(result))
             messages.append(ToolMessage(content=json.dumps(result), tool_call_id=call["id"],
                                         name=call["name"]))
         reply = _invoke(messages, notify)
 
     LAST_RAW = _text(reply) or "(The agent returned no text. Try again.)"
-    match = re.search(r"cycle (\d+)", user_message)
+    match = re.search(r"cycle_id (\d+)", user_message) or re.search(r"cycle (\d+)", user_message)
     if match:
-        text = _apply_guardrails(LAST_RAW, int(match.group(1)), notify)
-        if LAST_GUARDS:
-            print(f"  [guardrails added: {', '.join(LAST_GUARDS)}]")
-        return text
-    return LAST_RAW
+        text = _apply_guardrails(LAST_RAW, int(match.group(1)), notify, user_message)
+    else:
+        text = LAST_RAW
+        untraced = _untraced_numbers(text)
+        if untraced:
+            text += ("\n\n**Safety notes (added automatically):**\n- These figures do not come from "
+                     "the models and should be ignored: " + ", ".join(untraced) + ".")
+            LAST_GUARDS.append("untraced_numbers_flagged")
+    if LAST_GUARDS:
+        print(f"  [guardrails added: {', '.join(LAST_GUARDS)}]")
+    return _clean_cycle_ids(text)
 
 
 if __name__ == "__main__":

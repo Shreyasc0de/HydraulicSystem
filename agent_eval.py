@@ -34,6 +34,7 @@ TAG = {"ollama": "ollama", "gemini": "gemini"}.get(agent.BACKEND, "auto")
 RESULTS = f"agent_eval_results_{TAG}.csv"
 TRANSCRIPTS = f"agent_eval_transcripts_{TAG}.md"
 agent_tools.NOTIFICATIONS_FILE = f"agent_eval_notifications_{TAG}.jsonl"
+agent_tools.WORK_ORDERS_FILE = f"agent_eval_work_orders_{TAG}.csv"
 FRESH = "--fresh" in sys.argv
 if FRESH or not os.path.exists(RESULTS):
     open(agent_tools.NOTIFICATIONS_FILE, "w").close()
