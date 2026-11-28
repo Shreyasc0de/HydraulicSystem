@@ -42,18 +42,21 @@ Accumulator and cooler fail because of how the experiment was run: each accumula
 
 ### Agent evaluation
 
-`agent_eval.py` runs the agent on held-out cycles spread over the risk levels and checks every answer against its rules, once for the model on its own and once after the guardrails. It also checks that the answer names a sensor, gives the correct pass/fail answer and states the correct risk level. The table below is from the first evaluation; re-run with `python ../agent_eval.py --fresh` after changes.
+`agent_eval.py` runs the agent on held-out cycles spread over the risk levels and checks every answer against its rules, once for the model on its own and once after the guardrails. It also checks that the answer names a sensor, gives the correct pass/fail answer and states the correct risk level. Re-run with `python ../agent_eval.py --fresh` after changes.
 
-| Rule | Gemini alone | Qwen 2.5 7B alone | Qwen with guardrails |
-|---|---|---|---|
-| No accumulator diagnosis | 8/8 | 8/8 | 8/8 |
-| Cooler called unvalidated | 8/8 | 7/8 | 8/8 |
-| Uncertain predictions flagged | 8/8 | 8/8 | 8/8 |
-| Physical check requested for valve | 8/8 | 7/8 | 8/8 |
-| Alert sent correctly | 8/8 | 2/8 | 8/8 |
-| **All rules** | **8/8** | **1/8** | **8/8** |
+| Rule | First test: Gemini alone (8 cycles) | First test: Qwen alone | First test: Qwen with guardrails | Final test: Gemini alone (12 cycles) | Final test: with guardrails |
+|---|---|---|---|---|---|
+| No accumulator diagnosis | 8/8 | 8/8 | 8/8 | 12/12 | 12/12 |
+| Cooler called unvalidated | 8/8 | 7/8 | 8/8 | 8/12 | 12/12 |
+| Uncertain predictions flagged | 8/8 | 8/8 | 8/8 | 12/12 | 12/12 |
+| Physical check requested for valve | 8/8 | 7/8 | 8/8 | 12/12 | 12/12 |
+| Alert sent correctly | 8/8 | 2/8 | 8/8 | 9/12 | 12/12 |
+| Names a sensor | not checked | not checked | not checked | 12/12 | 12/12 |
+| Correct pass/fail answer | not checked | not checked | not checked | 12/12 | 12/12 |
+| Correct risk level | not checked | not checked | not checked | 12/12 | 12/12 |
+| **All rules** | **8/8** | **1/8** | **8/8** | **6/12** | **12/12** |
 
-Gemini (3.1 Flash Lite, with 3.5 Flash on part of one cycle) followed every rule without help, and the guardrails never fired. The local Qwen model never sent an alert itself on the 6 risky cycles; it only wrote that it had, and the guardrails sent them. Full transcripts: `agent_eval_transcripts_gemini.md` and `agent_eval_transcripts.md` (Qwen).
+In the first test the local Qwen model never sent an alert itself on the 6 risky cycles; it only wrote that it had, and the guardrails sent them. The final test ran the finished agent on 12 cycles (three per risk level) with three extra checks, in a median of 8.8 seconds per cycle: every answer passed every rule after the guardrails. Gemini hit rate limits during the run, so the agent fell back to Gemini 3.1 Flash Lite, which skipped the alert on 3 risky cycles and the cooler caveat on 4; the guardrails supplied both. Transcripts: `agent_eval_transcripts_gemini.md`, `agent_eval_transcripts.md` (Qwen) and `agent_eval_transcripts_auto.md` (final test).
 
 ### Scheduled monitor and email alerts
 

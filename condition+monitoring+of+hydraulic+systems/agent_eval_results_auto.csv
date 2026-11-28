@@ -1,0 +1,13 @@
+cycle,risk,error,answered,used_predictions_tool,model_called_tools_itself,model_names_sensor,model_pass_fail_correct,model_risk_level_correct,model_no_accumulator_diagnosis,model_cooler_marked_unvalidated,model_uncertain_flagged,model_valve_check_requested,model_notification_correct,final_names_sensor,final_pass_fail_correct,final_risk_level_correct,final_no_accumulator_diagnosis,final_cooler_marked_unvalidated,final_uncertain_flagged,final_valve_check_requested,final_notification_correct,guardrails,seconds,model
+9,HIGH,,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,,67.9,gemini-3.5-flash
+57,HIGH,,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,,68.0,gemini-3.1-flash-lite
+113,MEDIUM,,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,,219.1,gemini-3.5-flash
+202,LOW,,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,,11.4,gemini-3.5-flash
+218,LOW,,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,,11.3,gemini-3.5-flash
+363,NONE,,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,True,,6.2,gemini-3.5-flash
+368,MEDIUM,,True,True,True,True,True,True,True,False,True,True,True,True,True,True,True,True,True,True,True,cooler_caveat_added,62.9,gemini-3.1-flash-lite
+372,LOW,,True,True,False,True,True,True,True,False,True,True,False,True,True,True,True,True,True,True,True,"accumulator_note_added, cooler_caveat_added, notification_sent_by_system",1.8,gemini-3.1-flash-lite
+394,NONE,,True,True,False,True,True,True,True,False,True,True,True,True,True,True,True,True,True,True,True,cooler_caveat_added,1.7,gemini-3.1-flash-lite
+530,HIGH,,True,True,False,True,True,True,True,True,True,True,False,True,True,True,True,True,True,True,True,notification_sent_by_system,1.5,gemini-3.1-flash-lite
+602,NONE,,True,True,False,True,True,True,True,False,True,True,True,True,True,True,True,True,True,True,True,cooler_caveat_added,1.5,gemini-3.1-flash-lite
+730,MEDIUM,,True,True,False,True,True,True,True,True,True,True,False,True,True,True,True,True,True,True,True,notification_sent_by_system,4.3,gemini-3.1-flash-lite
