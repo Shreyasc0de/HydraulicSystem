@@ -523,7 +523,8 @@ def get_fleet_overview() -> dict:
         "open_work_order_cost_at_risk_usd": sum(int(float(o["cost_at_risk_usd"] or 0)) for o in open_orders),
         "alerts_sent": len(read_notifications(100000)),
         "false_alarm_rate": fb["false_alarm_rate"],
-        "note": "Cycle numbers on the dashboard are dashboard_cycle (1-based).",
+        "note": "Held-out cycles only (dashboard_cycle is 1-based). For uploaded or synthetic "
+                "data ('new rows') use list_new_rows instead.",
     }
 
 
@@ -577,8 +578,16 @@ def make_synthetic(n: int, valve: int, pump: int, cooler: int, noise: float, see
     return out
 
 
+_SCORE_CACHE = {}
+
+
 def score_new_rows() -> pd.DataFrame:
-    """Predictions, risk and cost for every extra row, plus agreement with labels if present."""
+    """Predictions, risk and cost for every extra row, plus agreement with labels if present.
+    Cached until new rows are loaded."""
+    key = (id(NEW_ROWS), len(NEW_ROWS))
+    if key in _SCORE_CACHE:
+        return _SCORE_CACHE[key].copy()
+    _SCORE_CACHE.clear()
     rows = []
     for i in range(len(NEW_ROWS)):
         cid = len(TEST_CYCLES) + i
@@ -590,16 +599,36 @@ def score_new_rows() -> pd.DataFrame:
             if f in NEW_ROWS.columns:
                 row[f + "_correct"] = int(p[f]["predicted_value"]) == int(NEW_ROWS.at[i, f])
         rows.append(row)
-    return pd.DataFrame(rows)
+    _SCORE_CACHE[key] = pd.DataFrame(rows)
+    return _SCORE_CACHE[key].copy()
 
 
-def list_new_rows() -> dict:
-    """What extra data is loaded (uploaded CSV or synthetic cycles) and how to refer to it."""
+RISK_RANK = {"HIGH": 3, "MEDIUM": 2, "LOW": 1, "NONE": 0}
+
+
+def list_new_rows(top_n: int = 5) -> dict:
+    """The uploaded or synthetic data: how many rows, how many need maintenance, the most urgent
+    new rows ranked (risk level, then cost at risk), and how often the models agree with the
+    true conditions when the file has them."""
     if NEW_ROWS.empty:
         return {"rows": 0, "note": "No uploaded or synthetic data is loaded."}
     start = len(TEST_CYCLES)
-    return {"rows": len(NEW_ROWS), "source": NEW_SOURCE,
-            "cycle_ids": f"{start} to {start + len(NEW_ROWS) - 1} (new row 1 = cycle_id {start})"}
+    scored = score_new_rows()
+    scored["_rank"] = scored["risk"].map(RISK_RANK)
+    ranked = scored.sort_values(["_rank", "cost_at_risk_usd"], ascending=False).head(int(top_n))
+    out = {"rows": len(NEW_ROWS), "source": NEW_SOURCE,
+           "need_maintenance": int(scored["risk"].isin(["HIGH", "MEDIUM"]).sum()),
+           "risk_level_counts": {k: int((scored["risk"] == k).sum()) for k in RISK_RANK},
+           "most_urgent_new_rows": [
+               {"new_row": int(r["row"]), "cycle_id": start + int(r["row"]) - 1, "risk": r["risk"],
+                "cost_at_risk_usd": int(r["cost_at_risk_usd"]),
+                **{f: r[f] for f in MODELS}} for _, r in ranked.iterrows()],
+           "how_to_refer": f"Call them 'new row N'. new row 1 = cycle_id {start}.",
+           "note": "These are the user's uploaded or synthetic rows, not the held-out cycles."}
+    agree = {f: round(float(scored[f + "_correct"].mean()), 3) for f in MODELS if f + "_correct" in scored}
+    if agree:
+        out["models_agree_with_true_conditions"] = agree
+    return out
 
 
 # ---------------------------------------------------------------------------

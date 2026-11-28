@@ -92,3 +92,21 @@ for target in TARGETS:
     verdict = f"use {s['best']}" if best_acc > s["majority"] + 0.05 else "not predictable (no better than baseline)"
     print(f"{target:<22}{s['leaky']:<10.3f}{s['majority']:<10.3f}{sc['LogReg']['acc']:<9.3f}"
           f"{sc['RandomForest']['acc']:<9.3f}{sc['GradBoost']['acc']:<11.3f}{verdict}")
+
+# Save the summary for the analytics dashboard (dashboard1.py, Models tab)
+rows = []
+for target in TARGETS:
+    s = summary[target]
+    sc = s["scores"]
+    rows.append({
+        "target": target,
+        "leaky_random_split_rf": round(s["leaky"], 4),
+        "majority_baseline": round(s["majority"], 4),
+        "logreg": None if sc is None else round(sc["LogReg"]["acc"], 4),
+        "random_forest": None if sc is None else round(sc["RandomForest"]["acc"], 4),
+        "grad_boost": None if sc is None else round(sc["GradBoost"]["acc"], 4),
+        "best": None if sc is None else s["best"],
+        "validated": sc is not None,
+    })
+pd.DataFrame(rows).to_csv("model_results.csv", index=False)
+print("\nSaved model_results.csv")

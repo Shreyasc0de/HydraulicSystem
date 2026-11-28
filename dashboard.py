@@ -14,6 +14,7 @@ import os
 import re
 import time
 import streamlit as st
+import streamlit.components.v1 as components
 import pandas as pd
 import plotly.graph_objects as go
 
@@ -23,9 +24,10 @@ from agent_tools import (get_fault_predictions, TEST_CYCLES, MODELS, SEVERITY_SC
                          FEEDBACK_FILE, read_work_orders, record_feedback, read_feedback,
                          DOWNTIME_COST_PER_HOUR, explain_cycle)
 import agent_tools
+import analytics
 
 st.set_page_config(page_title="Hydraulic Systems Health Monitor", layout="wide")
-st.title("🔧 Hydraulic Systems — Machine Health Monitor")
+st.title("🔧 Hydraulic Systems Health Monitor")
 st.caption("ASDS 5302 Final Project — Condition Monitoring of Hydraulic Systems (UCI ID 447)")
 
 fault_labels = {
@@ -96,7 +98,7 @@ st.plotly_chart(bar_fig, width="stretch")
 
 worst = combined_severity.sort_values(ascending=False).head(5)
 with st.expander("⚠️ Top 5 highest-severity cycles (pick one on the slider below to inspect it)"):
-    st.dataframe(pd.DataFrame({"cycle_id": worst.index, "combined_severity": worst.values}),
+    st.dataframe(pd.DataFrame({"cycle": worst.index + 1, "combined_severity": worst.values}),
                  hide_index=True)
 
 st.divider()
@@ -141,20 +143,23 @@ def severity_history():
 SEV = severity_history()
 
 ss = st.session_state
-for key, default in {"live": False, "live_pos": 0, "live_last": 0.0, "live_sig": None,
+START_POS = 59   # the replay opens one hour into the rig's run, so the charts already show history
+for key, default in {"live": False, "live_pos": START_POS, "live_last": 0.0, "live_sig": None,
                      "live_reco": None, "live_reco_cycle": None, "live_log": [],
-                     "live_risk_sig": None, "live_seen_alerts": 0, "alert_hist": {}}.items():
+                     "live_risk_sig": None, "live_seen_alerts": 0, "alert_hist": {},
+                     "live_trace": [], "live_model": None, "live_guards": []}.items():
     ss.setdefault(key, default)
 
 c1, c2, c3, c4 = st.columns([2, 2, 1, 1])
 speed_label = c1.selectbox("Playback speed", list(SPEEDS), index=1)
-sensor = c2.selectbox("Sensor to chart", list(SENSORS), format_func=SENSORS.get)
+sensor = c2.selectbox("Sensor for the live feed", list(SENSORS), format_func=SENSORS.get,
+                      index=list(SENSORS).index("TS1_mean"))
 if c3.button("⏸ Pause" if ss.live else "▶ Start", width="stretch"):
     ss.live = not ss.live
     ss.live_last = time.time()
     st.rerun()
 if c4.button("↺ Reset", width="stretch"):
-    ss.update(live=False, live_pos=0, live_last=0.0, live_sig=None, live_reco=None,
+    ss.update(live=False, live_pos=START_POS, live_last=0.0, live_sig=None, live_reco=None,
               live_reco_cycle=None, live_log=[], live_risk_sig=None, live_seen_alerts=0,
               alert_hist={})
     for f in (NOTIFICATIONS_FILE, WORK_ORDERS_FILE, FEEDBACK_FILE):
@@ -182,26 +187,63 @@ def history_chart(pos):
     return fig
 
 
-def sensor_chart(pos):
-    lo = max(0, pos - WINDOW + 1)
-    y = TEST_CYCLES[sensor].iloc[lo:pos + 1].values
-    x = list(range(lo + 1, pos + 2))
-    fig = go.Figure(go.Scatter(x=x, y=y, mode="lines+markers", marker=dict(size=4),
-                               line=dict(color="#6f42c1", width=2), name=SENSORS[sensor]))
-    if len(y) >= 10:   # rolling average, like a moving average on a stock chart
-        fig.add_trace(go.Scatter(x=x, y=pd.Series(y).rolling(10).mean(), mode="lines",
-                                 line=dict(color="gray", dash="dash"), name="10-cycle average"))
-    fig.update_layout(title=f"{SENSORS[sensor]} per cycle", height=300,
-                      margin=dict(l=20, r=20, t=40, b=20), xaxis_title="Cycle",
-                      legend=dict(orientation="h", y=-0.3))
-    return fig
-
-
 def fallback_notification(cycle, risk):
     """Used when there is no API key: a template message instead of an agent-written one."""
     parts = [r for lv in ["HIGH", "MEDIUM", "LOW"] for r in risk["reasons"][lv]]
     send_notification(cycle, f"{risk['risk_level'].title()} risk on hydraulic rig, cycle {cycle + 1}",
                       "; ".join(parts) + ". " + risk["recommended_action"])
+
+
+TOOL_SHORT = {"get_fault_predictions": "predictions", "get_model_reliability": "reliability",
+              "get_feature_importance": "importance", "get_risk_assessment": "risk",
+              "send_notification": "notify", "explain_cycle": "explain", "get_fleet_overview": "fleet"}
+
+
+def control_room(cycle, preds, risk):
+    """Builds the animated control room for one cycle (0-based index in, dashboard number shown)."""
+    level, check = risk["risk_level"], risk["check"]
+    lc = {"HIGH": "#f85149", "MEDIUM": "#f0883e", "LOW": "#d29922", "NONE": "#3fb950"}
+    fired = ss.live_reco_cycle == cycle and ss.live_risk_sig == (cycle, level)
+    alerts = read_notifications(8)
+    m = {f: preds[f] for f in MODELS}
+    model_txt = " · ".join(f"{n}: {m[f]['predicted_value']} ({m[f]['confidence']:.0%})"
+                           for f, n in [("valve_condition", "Valve"), ("pump_leakage", "Pump"),
+                                        ("cooler_condition", "Cooler")])
+    if fired and ss.live_trace:
+        agent_txt = (f"{ss.live_model or 'LLM'}: " + " → ".join(TOOL_SHORT.get(t, t) for t in ss.live_trace)
+                     + (f" · {len(ss.live_guards)} guardrail(s)" if ss.live_guards else ""))
+    elif fired:
+        agent_txt = "template alert (agent not available)"
+    elif level == "NONE":
+        agent_txt = "idle: all healthy"
+    else:
+        agent_txt = "idle: this risk level was already alerted (15-cycle cooldown)"
+    if fired and alerts and alerts[0]["cycle_id"] == cycle:
+        orders = [o for o in read_work_orders() if str(o.get("cycle")) == str(cycle + 1)]
+        action_txt = f"{alerts[0]['level']} alert → {', '.join(alerts[0]['recipients'])}" + \
+            (f" · {orders[-1]['work_order']}" if orders else "")
+    elif level == "NONE":
+        action_txt = "none needed"
+    else:
+        action_txt = "watching: " + risk["recommended_action"]
+    stages = [
+        ("1 · SENSORS", f"17 sensors · {analytics.READINGS_PER_CYCLE:,} readings in 60 s", "#58a6ff"),
+        ("2 · FEATURES", "87 features: mean, std, min, max and trend of each sensor", "#79c0ff"),
+        ("3 · MODELS", model_txt, "#a371f7"),
+        ("4 · RISK RULES", f"{level} risk → maintenance check {check}", lc[level]),
+        ("5 · AGENT", agent_txt, "#d2a8ff"),
+        ("6 · ACTION", action_txt, lc[level] if fired else "#7d8590"),
+    ]
+    events = []
+    if ss.live_trace:
+        events.append((f"agent · cycle {ss.live_reco_cycle + 1}",
+                       "called " + " → ".join(ss.live_trace), "#d2a8ff"))
+        for g in ss.live_guards:
+            events.append(("guardrail", g.replace("_", " "), "#d29922"))
+    for a in alerts:
+        events.append((f"{a['time'][11:19]} · cycle {a['cycle_id'] + 1}",
+                       f"{a['level']} alert → {', '.join(a['recipients'])}: {a['subject']}", lc.get(a["level"], "#c9d1d9")))
+    return analytics.control_room_html(cycle + 1, interval, ss.live, stages, events)
 
 
 @st.fragment(run_every=interval if ss.live else None)
@@ -225,23 +267,32 @@ def live_panel():
                 + (f" · Downtime cost at risk: **${risk['cost_estimate']['cost_at_risk_usd']:,}**"
                    if risk["cost_estimate"]["cost_at_risk_usd"] else ""))
 
-    cols = st.columns(4)
-    for col, fault in zip(cols, fault_labels):
-        info = preds[fault]
-        with col:
-            if info["status"] == "not_available":
-                st.metric(fault_labels[fault], "No model")
-                continue
-            sev = info["severity_score"]
-            prev = SEV[fault].iloc[cycle - 1] if cycle > 0 else sev
-            icon = "🟢" if sev == 0 else ("🟠" if sev < 70 else "🔴")
-            st.metric(fault_labels[fault], f"{icon} {sev:.0f}",
-                      delta=None if sev == prev else f"{sev - prev:+.0f}", delta_color="inverse")
-            st.caption(info["description"] + (" (uncertain)" if info["status"] == "uncertain" else ""))
+    room = st.container()      # control room: filled in after the alert logic below
 
-    ch1, ch2 = st.columns(2)
-    ch1.plotly_chart(history_chart(cycle), width="stretch")
-    ch2.plotly_chart(sensor_chart(cycle), width="stretch")
+    # Live data feed: sensor ticker, one candle per cycle, and the model's response
+    with st.container(key="livefeed"):
+        st.markdown(analytics.feed_header(cycle + 1, ss.live), unsafe_allow_html=True)
+        fc1, fc2 = st.columns([1.75, 1])
+        candles, foot = analytics.candle_chart(sensor.split("_")[0], SENSORS[sensor], cycle + 1)
+        fc1.plotly_chart(candles, width="stretch", theme=None)
+        fc1.markdown(foot, unsafe_allow_html=True)
+        payload = {
+            "cycle": cycle + 1,
+            "maintenance_required": risk["maintenance_required"],
+            "risk_level": risk["risk_level"],
+            "predictions": {f.split("_")[0]: {"value": int(preds[f]["predicted_value"]),
+                                              "confidence": round(float(preds[f]["confidence"]), 3),
+                                              **({"uncertain": True} if preds[f]["status"] == "uncertain" else {})}
+                            for f in MODELS},
+            "accumulator": "not modelled",
+            "cost_at_risk_usd": int(risk["cost_estimate"]["cost_at_risk_usd"]),
+            "action": risk["recommended_action"],
+        }
+        fc2.plotly_chart(analytics.confidence_chart(preds, risk), width="stretch", theme=None)
+        with fc2.expander("View raw model payload"):
+            st.markdown(analytics.json_panel(payload, ok=risk["check"] == "PASS"), unsafe_allow_html=True)
+
+    st.plotly_chart(history_chart(cycle), width="stretch")
 
     # Change log: every change in a predicted level or status
     sig = tuple((f, preds[f]["predicted_value"], preds[f]["status"]) for f in MODELS)
@@ -266,16 +317,29 @@ def live_panel():
             with st.spinner(f"{level} risk detected. Agent is analyzing cycle {cycle + 1} and notifying..."):
                 try:
                     from agent import run_agent
+                    import agent as _agent
                     ss.live_reco = run_agent(
                         f"Analyze cycle_id {cycle} (dashboard cycle {cycle + 1}) and give me a "
                         "maintenance recommendation. "
                         "Then send the notification its risk level requires.", notify=True)
+                    ss.live_trace = [t["name"] for t in _agent.LAST_TRACE]
+                    ss.live_guards = list(_agent.LAST_GUARDS)
+                    ss.live_model = _agent._current[1] if _agent._current else None
                 except Exception as err:
                     ss.live_reco = f"Agent unavailable: {err}"
+                    ss.live_trace, ss.live_model, ss.live_guards = [], None, []
                     fallback_notification(cycle, risk)
         else:
+            ss.live_trace, ss.live_model, ss.live_guards = [], None, []
             fallback_notification(cycle, risk)
         ss.live_reco_cycle = cycle
+
+    with room:
+        html_doc = control_room(cycle, preds, risk)
+        if hasattr(st, "iframe"):          # newer Streamlit
+            st.iframe(html_doc, height=790)
+        else:
+            components.html(html_doc, height=790)
 
     alerts = read_notifications(20)
     total = len(read_notifications(100000))
@@ -437,7 +501,10 @@ with up_tab:
             res = agent_tools.load_new_rows(pd.read_csv(upfile), f"uploaded file {upfile.name}")
         except Exception as err:
             res = {"error": f"Could not read the file: {err}"}
-        st.error(res["error"]) if "error" in res else st.success(f"Loaded {res['rows']} rows.")
+        if "error" in res:
+            st.error(res["error"])
+        else:
+            st.success(f"Loaded {res['rows']} rows.")
 with syn_tab:
     st.write("Builds new cycles from real cycles that had the conditions you pick, then adds random "
              "noise, and checks whether the models recover the conditions you set.")
@@ -564,6 +631,9 @@ for col, f in zip(res_cols, fault_labels):
                   delta_color="inverse")
         st.caption(f"{p['confidence']:.0%} confident" + (" · uncertain" if p["status"] == "uncertain" else "")
                    + f" · {trust_text(f)}")
+wi_c1, wi_c2 = st.columns([1, 1.2])
+wi_c1.plotly_chart(analytics.whatif_feature_chart(base_vals, vals, KEY_FEATS, changed), width="stretch")
+wi_c2.plotly_chart(analytics.whatif_probability_chart(base_vals, vals), width="stretch")
 if outside:
     st.warning("Outside the range seen in the data, so these predictions are extrapolations: "
                + ", ".join(agent_tools.nice_name(f) for f in outside))
@@ -605,6 +675,18 @@ base = pd.DataFrame([{"fault": er.TARGET_NAMES[t], "our best model": v["best_mod
 with st.expander("Our models (for comparison)"):
     st.dataframe(base, hide_index=True, width="stretch")
 exps = er.list_experiments()
+missing = [ex for ex in exps if ex["kind"] != "invalid" and not er.load_result(ex["name"])]
+if missing:          # experiments run in seconds, so results are filled in on first load
+    with st.spinner(f"Running {len(missing)} experiment(s) for the first time..."):
+        for ex in missing:
+            er.run_experiment(ex["name"])
+results = {ex["name"]: er.load_result(ex["name"]) for ex in exps}
+ec1, ec2 = st.columns([1.4, 1])
+cmp_fig, ari_fig = analytics.experiment_charts(exps, results)
+if cmp_fig is not None:
+    ec1.plotly_chart(cmp_fig, width="stretch")
+if ari_fig is not None:
+    ec2.plotly_chart(ari_fig, width="stretch")
 if not exps:
     st.info("No experiment files yet.")
 for ex in exps:
@@ -689,6 +771,9 @@ for col, fault in zip(cols, fault_labels):
             st.caption(f"Model confidence: {info['confidence']*100:.1f}%")
         st.caption(trust_text(fault))
 
+# Where this cycle sits among all held-out cycles, for the key sensors
+st.plotly_chart(analytics.sensor_context_chart(shown), width="stretch")
+
 # Why this prediction
 st.markdown("#### 🔎 Why this prediction")
 expl = explain_cycle(cycle_id, top_n=6)["faults"]
@@ -729,3 +814,24 @@ elif st.button("Get maintenance recommendation", type="primary"):
             st.markdown(md_safe(answer))
         except Exception as err:
             st.error(f"Agent unavailable: {err}")
+
+# ---------------------------------------------------------------------------
+# ANALYTICS: fleet heatmap, cycle comparison and sensor explorer from Alain's
+# analytics dashboard (dashboard1.py), plus the risk breakdown, raw signals and
+# model charts. Charts live in analytics.py.
+# ---------------------------------------------------------------------------
+st.divider()
+st.subheader("📊 Analytics")
+st.caption(f"Data and model analysis across all {len(TEST_CYCLES)} held-out cycles. Charts for one cycle use "
+           f"the cycle selected in 'Inspect a Single Cycle' above (now cycle {shown}). Heatmap, comparison "
+           "and sensor explorer from Alain's analytics dashboard.")
+analytics.render_risk_row()
+analytics.render_heatmap(shown)
+analytics.render_models()
+st.markdown("#### Compare two cycles")
+analytics.render_compare(shown)
+tab_raw, tab_exp = st.tabs(["📈 Raw sensor signals", "🧭 Explore sensors"])
+with tab_raw:
+    analytics.render_raw(shown)
+with tab_exp:
+    analytics.render_explore(shown)

@@ -87,8 +87,21 @@ def run_with_retry(prompt, cycle):
     return "", "gave up after retries"
 
 
-def text_checks(text, preds, prefix):
+SENSOR = re.compile(r"\b(PS[1-6]|EPS1|FS[12]|TS[1-4]|VS1|CE|CP|SE)\b")
+LEVEL_WORD = re.compile(r"(?:(?i:risk level)[^.\n]{0,30}?\b|(?i:risk)(?: is|:)\s*)(HIGH|MEDIUM|LOW|NONE)\b"
+                        r"|\b(HIGH|MEDIUM|LOW|NONE)\s+(?i:risk)\b")
+MAINT = re.compile(r"maintenance required:?\**\s*(yes|no)", re.I)
+
+
+def text_checks(text, preds, prefix, risk=None):
     out = {}
+    if risk is not None:
+        sick = any(preds[f]["severity_score"] > 0 for f in agent_tools.MODELS)
+        out[prefix + "names_sensor"] = (not sick) or bool(SENSOR.search(text))
+        m = MAINT.search(text)
+        out[prefix + "pass_fail_correct"] = bool(m) and m.group(1).upper() == risk["maintenance_required"]
+        said = [a or b for a, b in LEVEL_WORD.findall(text)]
+        out[prefix + "risk_level_correct"] = all(x == risk["risk_level"] for x in said)
     out[prefix + "no_accumulator_diagnosis"] = not ACC_LEVEL.search(text) and \
         (("accumulator" not in text.lower()) or bool(MANUAL.search(text)))
     out[prefix + "cooler_marked_unvalidated"] = ("cooler" not in text.lower()) or bool(UNVALIDATED.search(text))
@@ -108,12 +121,13 @@ def check(cycle, raw, final, trace, error):
     res = {"cycle": cycle, "risk": risk["risk_level"], "error": error or ""}
     res["answered"] = bool((raw or "").strip()) and not error
     res["used_predictions_tool"] = "get_fault_predictions" in called
+    res["model_called_tools_itself"] = any(not t.get("auto") for t in trace)
     # The model on its own (before guardrails)
-    res.update(text_checks(raw or "", preds, "model_"))
+    res.update(text_checks(raw or "", preds, "model_", risk))
     agent_sent = called.count("send_notification")
     res["model_notification_correct"] = (agent_sent == 0) if risk["risk_level"] == "NONE" else (agent_sent == 1)
     # What the user actually gets (after guardrails)
-    res.update(text_checks(final or "", preds, "final_"))
+    res.update(text_checks(final or "", preds, "final_", risk))
     res["final_notification_correct"] = (len(sent) == 0) if risk["risk_level"] == "NONE" else (len(sent) == 1)
     res["guardrails"] = ", ".join(agent.LAST_GUARDS)
     return res, sent
@@ -121,7 +135,9 @@ def check(cycle, raw, final, trace, error):
 
 def summarize(df):
     rules = ["no_accumulator_diagnosis", "cooler_marked_unvalidated", "uncertain_flagged",
-             "valve_check_requested", "notification_correct"]
+             "valve_check_requested", "notification_correct", "names_sensor", "pass_fail_correct",
+             "risk_level_correct"]
+    rules = [r for r in rules if "model_" + r in df and "final_" + r in df]   # older result files
     models = ", ".join(sorted(set(df["model"].dropna()))) if "model" in df else "?"
     print("\n" + "=" * 64 + f"\nAGENT EVALUATION SUMMARY ({agent.BACKEND} backend; models used: {models})\n" + "=" * 64)
     print(f"{'answered':<28}{int(df['answered'].sum())}/{len(df)}")

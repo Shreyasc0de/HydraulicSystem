@@ -1,0 +1,5 @@
+target,leaky_random_split_rf,majority_baseline,logreg,random_forest,grad_boost,best,validated
+cooler_condition,0.9986,0.3361,,,,,False
+valve_condition,0.9878,0.5102,0.7927,0.8345,0.9107,GradBoost,True
+pump_leakage,0.9968,0.5537,0.9637,0.9129,0.9252,LogReg,True
+accumulator_pressure,0.9855,0.3664,0.1288,0.1039,0.0966,LogReg,True
