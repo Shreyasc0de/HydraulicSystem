@@ -43,3 +43,9 @@ monitor_state.json
 
 # Files delivered by Claude (copies, not part of the project)
 Claude outputs/
+
+# Uploaded or synthetic rows shared between the dashboard and the agent app
+new_rows.csv
+**/new_rows.csv
+new_rows_source.json
+**/new_rows_source.json

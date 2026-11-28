@@ -550,8 +550,60 @@ def load_new_rows(df: pd.DataFrame, source: str) -> dict:
     keep = FEATURE_COLS + [c for c in LABEL_COLS + ["source"] if c in df.columns]
     NEW_ROWS = df[keep].reset_index(drop=True)
     NEW_SOURCE = source
+    _save_new_rows()
     start = len(TEST_CYCLES)
     return {"ids": list(range(start, start + len(NEW_ROWS))), "rows": len(NEW_ROWS), "source": source}
+
+
+# The new rows are also kept in a file, so the dashboard and the agent app (two separate
+# programs) share them: whatever is loaded in one appears in the other on its next refresh.
+NEW_ROWS_FILE = "new_rows.csv"
+NEW_ROWS_META = "new_rows_source.json"
+_NEW_ROWS_STAMP = {"mtime": None}
+
+
+def _save_new_rows():
+    try:
+        NEW_ROWS.to_csv(NEW_ROWS_FILE, index=False)
+        with open(NEW_ROWS_META, "w") as f:
+            json.dump({"source": NEW_SOURCE, "saved": datetime.now().isoformat(timespec="seconds")}, f)
+        _NEW_ROWS_STAMP["mtime"] = os.path.getmtime(NEW_ROWS_FILE)
+    except OSError:
+        pass
+
+
+def clear_new_rows():
+    """Removes the uploaded or synthetic rows (in both apps). The held-out cycles are untouched."""
+    global NEW_ROWS, NEW_SOURCE
+    for k in [k for k in _PRED_CACHE if k >= len(TEST_CYCLES)]:
+        del _PRED_CACHE[k]
+    NEW_ROWS, NEW_SOURCE = pd.DataFrame(columns=FEATURE_COLS), ""
+    _save_new_rows()          # an empty file, so the other app clears too on its next refresh
+    NEW_ROWS = pd.DataFrame()
+
+
+def sync_new_rows() -> bool:
+    """Picks up rows another app saved since this one last looked. Returns True if they changed."""
+    global NEW_ROWS, NEW_SOURCE
+    try:
+        mtime = os.path.getmtime(NEW_ROWS_FILE)
+    except OSError:
+        return False
+    if mtime == _NEW_ROWS_STAMP["mtime"]:
+        return False
+    try:
+        df = pd.read_csv(NEW_ROWS_FILE)
+        with open(NEW_ROWS_META) as f:
+            source = json.load(f).get("source", "shared data")
+    except (OSError, ValueError):
+        return False
+    if [c for c in FEATURE_COLS if c not in df.columns]:
+        return False
+    for k in [k for k in _PRED_CACHE if k >= len(TEST_CYCLES)]:
+        del _PRED_CACHE[k]
+    NEW_ROWS, NEW_SOURCE = (df.reset_index(drop=True), source) if len(df) else (pd.DataFrame(), "")
+    _NEW_ROWS_STAMP["mtime"] = mtime
+    return True
 
 
 def make_synthetic(n: int, valve: int, pump: int, cooler: int, noise: float, seed: int = 0,

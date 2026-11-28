@@ -26,6 +26,8 @@ import analytics
 import answer_charts
 from agent_tools import TEST_CYCLES, FEATURE_COLS, MODELS
 
+agent_tools.sync_new_rows()     # uploaded or synthetic rows loaded in the other app (shared file)
+
 st.set_page_config(page_title="Hydraulic Maintenance Agent", layout="wide")
 FAULT_LABELS = {"valve_condition": "Valve", "pump_leakage": "Pump leakage",
                 "cooler_condition": "Cooler", "accumulator_pressure": "Accumulator"}
@@ -270,7 +272,12 @@ with tab_data:
 
     if not agent_tools.NEW_ROWS.empty:
         scored = agent_tools.score_new_rows()
-        st.markdown(f"#### Results · {agent_tools.NEW_SOURCE}")
+        rh1, rh2 = st.columns([4, 1])
+        rh1.markdown(f"#### Results · {agent_tools.NEW_SOURCE}")
+        if rh2.button("Clear new data", width="stretch", help="Remove these rows from both apps; the held-out cycles stay"):
+            agent_tools.clear_new_rows()
+            st.rerun()
+        st.caption("Shared with the dashboard: refresh it to see these rows there too.")
         m = st.columns(5)
         m[0].metric("Rows", len(scored))
         m[1].metric("Need maintenance", int(scored["risk"].isin(["HIGH", "MEDIUM"]).sum()))
