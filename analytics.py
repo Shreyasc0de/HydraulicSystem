@@ -142,8 +142,8 @@ def render_raw(cycle, key="raw"):
                           default=[s for s in ["PS1", "TS1", "FS1", "VS1"] if s in available] or available[:2],
                           format_func=lambda s: RAW_SENSORS[s][0])
     ref = c2.number_input("Compare with cycle (default: a healthy one)", 1, N, ref_default, key=f"{key}_ref")
-    st.markdown(f"🔴 **Cycle {cycle}** (selected): {_conditions(cycle)}  \n"
-                f"🟢 **Cycle {ref}**: {_conditions(ref)}  \n*(true conditions recorded on the rig)*")
+    st.markdown(f":red[**Cycle {cycle}**] (selected): {_conditions(cycle)}  \n"
+                f":green[**Cycle {ref}**]: {_conditions(ref)}  \n*(true conditions recorded on the rig)*")
     if not pick:
         return
     rows = original_rows()
@@ -559,7 +559,7 @@ CONTROL_ROOM_TEMPLATE = r"""
   <div class="top"><span>▶ <b>LIVE SIGNAL</b> · CYCLE <b id="cy2"></b> STREAMING FROM THE RIG · PREVIOUS CYCLE IN GREY</span><span class="clock" id="clk"></span></div>
   <canvas id="cv"></canvas>
   <div class="bar"><div id="prog"></div></div>
-  <div class="top"><span>⚙ <b>PIPELINE</b> · WHAT RUNS ON EVERY CYCLE</span></div>
+  <div class="top"><span><b>PIPELINE</b> · WHAT RUNS ON EVERY CYCLE</span></div>
   <div class="pipe" id="pipe"></div>
 </div>
 </div>

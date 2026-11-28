@@ -31,7 +31,7 @@ agent_tools.sync_new_rows()     # uploaded or synthetic rows loaded in the other
 st.set_page_config(page_title="Hydraulic Maintenance Agent", layout="wide")
 FAULT_LABELS = {"valve_condition": "Valve", "pump_leakage": "Pump leakage",
                 "cooler_condition": "Cooler", "accumulator_pressure": "Accumulator"}
-LEVEL_ICON = {"HIGH": "🔴", "MEDIUM": "🟠", "LOW": "🟡", "NONE": "🟢"}
+LEVEL_COLOR = {"HIGH": "red", "MEDIUM": "orange", "LOW": "blue", "NONE": "green"}
 
 N_HELD_OUT = len(agent_tools.TEST_CYCLES)
 TOOL_LABELS = {
@@ -338,9 +338,9 @@ with tab_feat:
     wi_preds = agent_tools.predict_features(vals)
     base_preds = agent_tools.predict_features(base_vals)
     wi_risk = agent_tools.risk_from_predictions(wi_preds)
-    verdict = ("❌ **FAIL: maintenance required**" if wi_risk["check"] == "FAIL"
-               else "✅ **PASS: no maintenance required**")
-    st.markdown(f"#### Prediction · {verdict} · {LEVEL_ICON[wi_risk['risk_level']]} {wi_risk['risk_level']} risk"
+    verdict = (":red[**FAIL: maintenance required**]" if wi_risk["check"] == "FAIL"
+               else ":green[**PASS: no maintenance required**]")
+    st.markdown(f"#### Prediction · {verdict} · :{LEVEL_COLOR[wi_risk['risk_level']]}[{wi_risk['risk_level']} risk]"
                 + (f" · cost at risk \\${wi_risk['cost_estimate']['cost_at_risk_usd']:,}"
                    if wi_risk["cost_estimate"]["cost_at_risk_usd"] else "")
                 + f" · {len(changed)} feature(s) changed")

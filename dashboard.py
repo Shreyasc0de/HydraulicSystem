@@ -64,7 +64,6 @@ FAULT_LABELS = {"cooler_condition": "Cooler Condition", "valve_condition": "Valv
 SPEEDS = {"Real time (60 s per cycle)": 60, "Demo (10 s per cycle)": 10, "Fast demo (3 s per cycle)": 3}
 COOLDOWN = 15          # cycles: no repeat alert at the same or lower level within 15 minutes of rig time
 RANK = {"NONE": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3}
-LEVEL_ICON = {"HIGH": "🔴", "MEDIUM": "🟠", "LOW": "🟡", "NONE": "🟢"}
 SENSORS = {"PS1_mean": "Pressure PS1 (bar)", "PS2_mean": "Pressure PS2 (bar)",
            "EPS1_mean": "Motor power EPS1 (W)", "FS1_mean": "Flow FS1 (l/min)",
            "TS1_mean": "Temperature TS1 (°C)", "VS1_mean": "Vibration VS1 (mm/s)",
@@ -432,7 +431,7 @@ with tab_live:
         total = len(read_notifications(100000))
         if total > ss.live_seen_alerts and alerts:
             a = alerts[0]
-            st.toast(f"{LEVEL_ICON[a['level']]} {a['level']}: {a['subject']}")
+            st.toast(f"{a['level']}: {a['subject']}")
             ss.live_seen_alerts = total
 
         r1, r2 = st.columns([1, 1])
@@ -453,19 +452,19 @@ with tab_live:
             st.markdown("#### Alerts and technician sign-off")
             if alerts:
                 fb = read_feedback()
-                verdict = {"confirmed": "✅ confirmed", "false_alarm": "❌ false alarm"}
+                verdict = {"confirmed": "confirmed", "false_alarm": "false alarm"}
                 st.dataframe(pd.DataFrame([{
-                    "level": f"{LEVEL_ICON[a['level']]} {a['level']}", "cycle": a["cycle_id"] + 1,
+                    "level": a["level"], "cycle": a["cycle_id"] + 1,
                     "to": ", ".join(a["recipients"]), "cost at risk": f"${a.get('cost_at_risk_usd', 0):,}",
                     "technician": verdict.get(fb["by_alert"].get((a["cycle_id"], a["time"])), "pending"),
                     "subject": a["subject"]} for a in alerts]), hide_index=True, width="stretch", height=180)
                 for a in [a for a in alerts if (a["cycle_id"], a["time"]) not in fb["by_alert"]][:2]:
                     b0, b1, b2 = st.columns([2, 1, 1])
-                    b0.caption(f"{LEVEL_ICON[a['level']]} Cycle {a['cycle_id'] + 1}")
-                    if b1.button("✅ Confirm", key=f"ok-{a['cycle_id']}-{a['time']}", width="stretch"):
+                    b0.caption(f"{a['level']} · Cycle {a['cycle_id'] + 1}")
+                    if b1.button("Confirm", key=f"ok-{a['cycle_id']}-{a['time']}", width="stretch"):
                         record_feedback(a["cycle_id"], a["time"], "confirmed")
                         st.rerun()
-                    if b2.button("❌ False alarm", key=f"fa-{a['cycle_id']}-{a['time']}", width="stretch"):
+                    if b2.button("False alarm", key=f"fa-{a['cycle_id']}-{a['time']}", width="stretch"):
                         record_feedback(a["cycle_id"], a["time"], "false_alarm")
                         st.rerun()
                 if fb["false_alarm_rate"] is not None:
@@ -549,7 +548,7 @@ with tab_cycle:
                                  {"range": [70, 100], "color": "rgba(248,81,73,.15)"}]}))
             g.update_layout(height=230, margin=dict(l=24, r=24, t=70, b=8), paper_bgcolor="rgba(0,0,0,0)")
             st.plotly_chart(g, width="stretch", config={"displayModeBar": False})
-            st.caption(("⚠️ Uncertain: " if info["status"] == "uncertain" else "")
+            st.caption(("Uncertain: " if info["status"] == "uncertain" else "")
                        + f"{info['confidence']:.0%} confident · {trust_text(fault)}")
 
     cc1, cc2 = st.columns([1, 1])
