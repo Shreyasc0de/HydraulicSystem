@@ -23,9 +23,10 @@ import streamlit as st
 
 import agent_tools
 import analytics
+import answer_charts
 from agent_tools import TEST_CYCLES, FEATURE_COLS, MODELS
 
-st.set_page_config(page_title="Hydraulic Maintenance Agent", page_icon="🤖", layout="wide")
+st.set_page_config(page_title="Hydraulic Maintenance Agent", layout="wide")
 FAULT_LABELS = {"valve_condition": "Valve", "pump_leakage": "Pump leakage",
                 "cooler_condition": "Cooler", "accumulator_pressure": "Accumulator"}
 LEVEL_ICON = {"HIGH": "🔴", "MEDIUM": "🟠", "LOW": "🟡", "NONE": "🟢"}
@@ -93,7 +94,7 @@ def describe_args(args):
 def show_steps(meta):
     if not meta:
         return
-    with st.expander(f"🔧 How the agent got this answer · {len(meta['trace'])} tool call(s)"
+    with st.expander(f"How the agent got this answer · {len(meta['trace'])} tool call(s)"
                      + (f" · {len(meta['guards'])} safety check(s)" if meta["guards"] else "")):
         if meta["trace"]:
             st.markdown("**Steps**\n" + "\n".join(
@@ -122,8 +123,18 @@ def ask_agent(question, history):
     except Exception as err:
         answer = f"Agent unavailable: {err}"
     model = agent._current[1] + f" ({agent._current[0]})" if agent._current else "none"
+    mode, cid = answer_charts.pick(question, None, list(agent.LAST_TRACE))
     return answer, {"trace": list(agent.LAST_TRACE), "guards": list(agent.LAST_GUARDS),
-                    "model": model, "seconds": round(time.time() - t0, 1)}
+                    "model": model, "seconds": round(time.time() - t0, 1), "mode": mode, "cid": cid}
+
+
+def show_chart(meta, key):
+    """A chart under every answer, drawn from the models (not from the language model's text)."""
+    if not meta:
+        return
+    fig = answer_charts.chart(meta.get("mode"), meta.get("cid"))
+    if fig is not None:
+        st.plotly_chart(fig, width="stretch", key=key, config={"displayModeBar": False})
 
 
 # ---------------------------------------------------------------------------
@@ -132,7 +143,7 @@ def ask_agent(question, history):
 backend = os.environ.get("AGENT_BACKEND", "auto").lower()
 has_key = bool(os.environ.get("GEMINI_API_KEY"))
 with st.sidebar:
-    st.header("🤖 Agent status")
+    st.header("Agent status")
     if backend == "ollama":
         st.info("Running on the local model (Qwen 2.5 7B through Ollama). Keep the Ollama app open.")
     elif has_key:
@@ -154,7 +165,7 @@ with st.sidebar:
 # ---------------------------------------------------------------------------
 # Page: three tabs
 # ---------------------------------------------------------------------------
-st.title("🔧 Hydraulic Maintenance Agent")
+st.title("Hydraulic Maintenance Agent")
 ss = st.session_state
 ss.setdefault("messages", [])
 
@@ -166,13 +177,14 @@ def ask_and_show(question, label=None):
         answer, meta = ask_agent(question, history)
     with st.container(border=True):
         st.markdown(md_safe(answer))
+        show_chart(meta, f"chart-ask-{len(ss.messages)}")
         show_steps(meta)
     ss.messages += [{"role": "user", "content": label or question},
                     {"role": "assistant", "content": answer, "meta": meta}]
     st.caption("Also added to the Chat tab, so you can ask follow-up questions there.")
 
 
-tab_chat, tab_data, tab_feat = st.tabs(["💬 Chat", "📤 Upload or generate data", "🎛️ Enter features"])
+tab_chat, tab_data, tab_feat = st.tabs(["Chat", "Upload or generate data", "Enter features"])
 
 # ---------------------------------------------------------------------------
 # CHAT
@@ -187,10 +199,11 @@ with tab_chat:
             if cols[i % 3].button(q, key=f"starter-{i}", width="stretch"):
                 ss.pending = q
                 st.rerun()
-    for m in ss.messages:
+    for i, m in enumerate(ss.messages):
         with st.chat_message(m["role"]):
             st.markdown(md_safe(m["content"]))
             if m["role"] == "assistant":
+                show_chart(m.get("meta"), f"chart-{i}")
                 show_steps(m.get("meta"))
     question = st.chat_input("Ask the maintenance agent...") or ss.pop("pending", None)
     if question:
@@ -201,6 +214,7 @@ with tab_chat:
             with st.spinner("Checking the models..."):
                 answer, meta = ask_agent(question, history)
             st.markdown(md_safe(answer))
+            show_chart(meta, f"chart-new-{len(ss.messages)}")
             show_steps(meta)
         ss.messages += [{"role": "user", "content": question},
                         {"role": "assistant", "content": answer, "meta": meta}]
@@ -213,7 +227,7 @@ with tab_data:
     st.caption("Give the agent cycles it has never seen: your own as a CSV, or synthetic cycles with "
                "conditions you choose. Every row is scored, and the agent can analyze any of them.")
     src = st.radio("Data", ["upload", "synthetic"], horizontal=True,
-                   format_func=lambda v: {"upload": "📁 Upload a CSV", "synthetic": "🧪 Generate synthetic cycles"}[v])
+                   format_func=lambda v: {"upload": "Upload a CSV", "synthetic": "Generate synthetic cycles"}[v])
     if src == "upload":
         st.write("The CSV needs the 87 feature columns made by `hydraulic_aggregate.py`. If it also has the "
                  "true condition columns, you will see how often the models agree with them.")
@@ -269,7 +283,7 @@ with tab_data:
         r1, r2 = st.columns([1, 3])
         pick = int(r1.number_input("New row to analyze", 1, len(scored), 1))
         r2.write("")
-        if r2.button(f"🤖 Ask the agent about new row {pick}", type="primary"):
+        if r2.button(f"Ask the agent about new row {pick}", type="primary"):
             ask_and_show(f"Analyze new row {pick} and give me a maintenance recommendation.")
         st.caption("You can also ask about these rows in the Chat tab, for example \"Why is new row 3 high risk?\"")
 
@@ -340,7 +354,7 @@ with tab_feat:
     if outside:
         st.warning("Outside the range seen in the data, so these predictions are extrapolations: "
                    + ", ".join(agent_tools.nice_name(f) for f in outside))
-    if st.button("🤖 Ask the agent about this cycle", type="primary", key="wi-ask"):
+    if st.button("Ask the agent about this cycle", type="primary", key="wi-ask"):
         agent_tools.load_new_rows(pd.DataFrame([vals]), "typed-in cycle (feature values entered by hand)")
         note = ("I built this cycle by starting from "
                 + ("a typical healthy cycle" if base_choice == "healthy" else f"cycle {base_cycle}")

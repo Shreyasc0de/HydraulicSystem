@@ -40,3 +40,6 @@ monitor_log.csv
 **/monitor_log.csv
 monitor_state.json
 **/monitor_state.json
+
+# Files delivered by Claude (copies, not part of the project)
+Claude outputs/

@@ -352,7 +352,7 @@ _PLACEHOLDER = re.compile(r"\[[^\]\n]{0,80}?(?:get_|from |cost_estimate|placehol
 _RISK_A = re.compile(r"((?i:risk level)[^.\n]{0,30}?\b|(?i:risk)(?: is|:)\s*)(HIGH|MEDIUM|LOW|NONE)\b")
 _RISK_B = re.compile(r"\b(HIGH|MEDIUM|LOW|NONE)(\s+(?i:risk))\b")
 _SENSOR = re.compile(r"\b(PS[1-6]|EPS1|FS[12]|TS[1-4]|VS1|CE|CP|SE)\b")
-_RECOMMEND = re.compile(r"recommendation|analy[sz]e|need maintenance|maintenance required|notify|"
+_RECOMMEND = re.compile(r"recommendation|analy[sz]e|need maintenance|maintenance required|notify|why|flagged|explain|"
                         r"notification|alert|pass or fail|pass/fail", re.I)
 
 

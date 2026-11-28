@@ -75,8 +75,7 @@ def render_risk_row():
         cost = risk["cost_at_risk_usd"]
         cf = go.Figure(go.Scatter(x=cost.index, y=cost.cumsum() / 1e6, mode="lines", line_color="#1f4e79",
                                   fill="tozeroy", hovertemplate="Cycle %{x}<br>$%{y:.2f}M<extra></extra>"))
-        cf.update_layout(height=280, title=f"Cumulative downtime cost at risk (assumed rates): "
-                                           f"${cost.sum() / 1e6:.1f}M",
+        cf.update_layout(height=280, title=f"Cost at risk, running total: ${cost.sum() / 1e6:.1f}M (est.)",
                          xaxis_title="Cycle", yaxis_title="$ millions", margin=M)
         st.plotly_chart(cf, width="stretch")
 
@@ -499,7 +498,7 @@ CONTROL_ROOM_TEMPLATE = r"""
 #cr .grid {display:grid; grid-template-columns:1.25fr 1fr 1.15fr 1fr; gap:12px;}
 #cr .card {background:radial-gradient(120% 90% at 0% 0%, #161b2e 0%, #0d1117 60%); border:1px solid #222a35;
            border-radius:16px; padding:14px 16px 10px 16px; position:relative; overflow:hidden; min-height:228px;}
-#cr .lbl {font-size:11px; letter-spacing:.14em; color:#7d8590; display:flex; align-items:center;}
+#cr .lbl {font-size:10.5px; letter-spacing:.1em; color:#7d8590; display:flex; align-items:center; white-space:nowrap; overflow:hidden;}
 #cr .lbl .r {margin-left:auto;}
 #cr .big {font-family:-apple-system,BlinkMacSystemFont,'Inter',sans-serif; font-size:40px; font-weight:700;
           margin:6px 0 2px 0; letter-spacing:-.02em;}
@@ -538,17 +537,17 @@ CONTROL_ROOM_TEMPLATE = r"""
 </style>
 
 <div class="grid">
-  <div class="card"><div class="lbl">RIG HEALTH INDEX · LAST HOUR<span class="r" id="st"></span></div>
+  <div class="card"><div class="lbl">HEALTH · LAST HOUR<span class="r" id="st"></span></div>
     <div class="big"><span id="hv">0</span><span style="font-size:20px;color:#7d8590">/100</span><span class="pill" id="hd"></span></div>
     <canvas id="c1" height="120"></canvas>
     <div class="sub">100 = every fault healthy · <span id="hrange"></span></div></div>
-  <div class="card"><div class="lbl">MAINTENANCE CHECK<span class="r" id="lvl"></span></div>
+  <div class="card"><div class="lbl">CHECK<span class="r" id="lvl"></span></div>
     <div class="big" id="chk">-</div>
     <canvas id="c2" height="110"></canvas>
     <div class="sub" id="failn"></div></div>
-  <div class="card"><div class="lbl">MODEL OUTPUT · CYCLE <span id="cy1" style="margin-left:6px"></span><span class="r">CONF.</span></div>
+  <div class="card"><div class="lbl">MODELS · CYCLE <span id="cy1" style="margin-left:5px"></span><span class="r">CONF.</span></div>
     <div id="rows"></div></div>
-  <div class="card"><div class="lbl">COST AT RISK · LAST HOUR<span class="r">EST.</span></div>
+  <div class="card"><div class="lbl">COST AT RISK (EST.) · LAST HOUR</div>
     <div class="big" id="cost">$0</div>
     <canvas id="c4" height="120"></canvas>
     <div class="sub" id="costsub"></div></div>
@@ -845,14 +844,13 @@ def sensor_context_chart(cycle):
         fig.add_trace(go.Scatter(x=[0, v], y=[n, n], mode="lines", line=dict(color=c, width=3),
                                  hoverinfo="skip", showlegend=False))
     fig.add_trace(go.Scatter(x=z, y=names, mode="markers+text", marker=dict(size=13, color=colors),
-                             text=[f"{_ordinal(round(p))} percentile" for p in pct],
+                             text=[f"{_ordinal(round(p))} pct" for p in pct], textfont=dict(size=10),
                              textposition=["middle right" if v >= 0 else "middle left" for v in z],
                              hovertemplate="%{y}: z = %{x:.2f}<extra></extra>", showlegend=False))
-    lim = max(3, float(np.abs(z).max()) + 1.2)
+    lim = max(3.5, float(np.abs(z).max()) + 2.2)
     fig.add_vline(x=0, line_color="#888")
     fig.update_layout(height=340, margin=dict(l=10, r=10, t=50, b=30),
-                      title=f"Cycle {cycle} vs all {N} held-out cycles: where each key sensor sits "
-                            "(green band = within 1 standard deviation)",
+                      title=f"Cycle {cycle}: where each sensor sits among all {N} cycles",
                       xaxis=dict(range=[-lim, lim], title="Standard deviations from the average cycle"),
                       yaxis=dict(autorange="reversed"))
     return fig
